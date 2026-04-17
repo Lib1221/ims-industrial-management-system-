@@ -53,7 +53,7 @@ From the repo root (copy `.env.example` → `.env` first):
 docker compose -f infra/docker-compose.yml up -d --build
 ```
 
-This builds and starts **PostgreSQL**, **Mosquitto**, the **API** (runs `alembic upgrade head` then Uvicorn), and the **MQTT worker**. API: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Set `JWT_SECRET`, `ADMIN_INITIAL_PASSWORD`, and optional `DEVICE_API_KEY` in `.env` before production.
+This builds and starts **PostgreSQL**, **Mosquitto**, the **API** (runs `alembic upgrade head` then Uvicorn), the **MQTT worker**, and the **web** UI (nginx on port **8080** by default, proxying `/api` to the API — use one browser origin). API directly: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Dashboard via compose: [http://127.0.0.1:8080](http://127.0.0.1:8080). Set `JWT_SECRET`, `ADMIN_INITIAL_PASSWORD`, and optional `DEVICE_API_KEY` in `.env` before production.
 
 ### MQTT worker (optional)
 
@@ -82,7 +82,9 @@ mosquitto_pub -h 127.0.0.1 -p 1883 -t ims/zone/zone-a/telemetry \
 | `POST /api/v1/control/devices/{id}/command` | Admin MQTT command to `ims/device/{id}/cmd` |
 | `GET /api/v1/telemetry/series` | Chronological points for charts (`?device=`, `?limit=`) |
 | `GET /api/v1/overview` | Zone/device counts, readings in last hour, active alarms |
+| `GET /api/v1/devices` | All devices with zone + `last_seen_at` |
 | `GET /api/v1/zones` | Registered zones (seeded demo + auto-created from telemetry) |
+| `GET /api/v1/zones/{slug}/devices` | Devices in one zone |
 | `POST /api/v1/telemetry` | Ingest one reading (same JSON shape as MQTT body) |
 | `GET /api/v1/telemetry/recent` | Latest readings for the dashboard table |
 | `GET /api/v1/alarms` | Alarm history (`?status=active` filter) |

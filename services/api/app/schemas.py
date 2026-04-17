@@ -23,6 +23,16 @@ class DeviceOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class DeviceListItemOut(BaseModel):
+    id: int
+    zone_slug: str
+    external_id: str
+    label: str | None
+    last_seen_at: datetime | None = None
+
+    model_config = {"from_attributes": True}
+
+
 class TelemetryIn(BaseModel):
     device_id: str = Field(..., description="Hardware id e.g. esp32-001")
     zone_id: str = Field(..., description="Zone slug e.g. zone-a")

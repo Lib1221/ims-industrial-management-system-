@@ -1,9 +1,10 @@
 from fastapi import APIRouter
 
-from app.routers import alarms, audit, auth, commands, export, overview, telemetry, zones
+from app.routers import alarms, audit, auth, commands, devices, export, overview, telemetry, zones
 
 api_router = APIRouter(prefix="/api/v1")
 api_router.include_router(auth.router, tags=["auth"])
+api_router.include_router(devices.router, tags=["devices"])
 api_router.include_router(zones.router, tags=["zones"])
 api_router.include_router(telemetry.router, tags=["telemetry"])
 api_router.include_router(alarms.router, tags=["alarms"])

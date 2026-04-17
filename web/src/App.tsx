@@ -7,6 +7,8 @@ import {
   setAccessToken,
 } from "./auth";
 import TelemetryChart, { type ChartPoint } from "./TelemetryChart";
+import { connectionStatus, DEVICE_STALE_MS, relativeAgo } from "./deviceStatus";
+import { POLL_HIDDEN_MS, POLL_VISIBLE_MS } from "./pollConfig";
 
 type StatusPayload = {
   module: string;
@@ -69,6 +71,14 @@ type UserMe = {
   role: string;
 };
 
+type DeviceRow = {
+  id: number;
+  zone_slug: string;
+  external_id: string;
+  label: string | null;
+  last_seen_at: string | null;
+};
+
 function fmtTime(iso: string) {
   try {
     return new Intl.DateTimeFormat(undefined, {
@@ -91,6 +101,8 @@ export default function App() {
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [zones, setZones] = useState<ZoneRow[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryRow[]>([]);
+  const [devices, setDevices] = useState<DeviceRow[]>([]);
+  const [lastFetchedAt, setLastFetchedAt] = useState<string | null>(null);
   const [chartPoints, setChartPoints] = useState<ChartPoint[]>([]);
   const [chartDevice, setChartDevice] = useState("");
   const [alarms, setAlarms] = useState<AlarmRow[]>([]);
@@ -134,10 +146,11 @@ export default function App() {
       const sq = new URLSearchParams({ limit: "120" });
       if (chartDevice) sq.set("device", chartDevice);
 
-      const [st, ov, zn, tel, ser, al, au] = await Promise.all([
+      const [st, ov, zn, dv, tel, ser, al, au] = await Promise.all([
         fetch(apiUrl("/api/v1/status")),
         fetch(apiUrl("/api/v1/overview")),
         fetch(apiUrl("/api/v1/zones")),
+        fetch(apiUrl("/api/v1/devices")),
         fetch(apiUrl("/api/v1/telemetry/recent?limit=40")),
         fetch(apiUrl(`/api/v1/telemetry/series?${sq}`)),
         fetch(apiUrl("/api/v1/alarms?limit=50")),
@@ -154,6 +167,9 @@ export default function App() {
       if (zn.ok) setZones((await zn.json()) as ZoneRow[]);
       else setZones([]);
 
+      if (dv.ok) setDevices((await dv.json()) as DeviceRow[]);
+      else setDevices([]);
+
       if (tel.ok) setTelemetry((await tel.json()) as TelemetryRow[]);
       else setTelemetry([]);
 
@@ -168,6 +184,7 @@ export default function App() {
             }),
             temperature_c: r.temperature_c,
             smoke_ppm: r.smoke_ppm,
+            flame_yn: r.flame === null ? null : r.flame ? 1 : 0,
           })),
         );
       } else setChartPoints([]);
@@ -180,24 +197,41 @@ export default function App() {
     } catch (e) {
       setStatus(null);
       setOverview(null);
+      setDevices([]);
       setAuditLog([]);
       setChartPoints([]);
       setError(e instanceof Error ? e.message : "Could not reach API");
     } finally {
       setLoading(false);
+      setLastFetchedAt(new Date().toISOString());
     }
   }, [sessionToken, chartDevice]);
 
   useEffect(() => {
     load();
-    const id = window.setInterval(load, 12_000);
-    return () => window.clearInterval(id);
+    let intervalId = 0;
+    const armInterval = () => {
+      window.clearInterval(intervalId);
+      const ms = typeof document !== "undefined" && document.hidden ? POLL_HIDDEN_MS : POLL_VISIBLE_MS;
+      intervalId = window.setInterval(load, ms);
+    };
+    armInterval();
+    const onVisibility = () => {
+      armInterval();
+      if (!document.hidden) load();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [load]);
 
-  const uniqueDeviceIds = useMemo(
-    () => [...new Set(telemetry.map((x) => x.external_id))].sort(),
-    [telemetry],
-  );
+  const uniqueDeviceIds = useMemo(() => {
+    const fromDev = devices.map((d) => d.external_id);
+    const fromTel = telemetry.map((x) => x.external_id);
+    return [...new Set([...fromDev, ...fromTel])].sort();
+  }, [devices, telemetry]);
 
   useEffect(() => {
     if (uniqueDeviceIds.length === 0) return;
@@ -319,8 +353,9 @@ export default function App() {
     }
   };
 
-  const apiDocsHref =
-    import.meta.env.VITE_API_BASE?.replace(/\/$/, "") ?? "http://127.0.0.1:8000";
+  const apiDocsBase =
+    import.meta.env.VITE_API_BASE?.replace(/\/$/, "") ||
+    (typeof window !== "undefined" ? window.location.origin : "http://127.0.0.1:8000");
 
   const activeAlarms = alarms.filter((a) => a.status === "active");
   const canExport = Boolean(sessionToken ?? getAccessToken());
@@ -338,6 +373,8 @@ export default function App() {
         </div>
         <nav className="nav-links">
           <a href="#overview">Overview</a>
+          <a href="#zones">Zones</a>
+          <a href="#devices">Devices</a>
           <a href="#charts">Charts</a>
           <a href="#live">Live data</a>
           <a href="#alarms">Alarms</a>
@@ -400,12 +437,7 @@ export default function App() {
             <button type="button" className="btn primary" onClick={load}>
               Refresh all
             </button>
-            <a
-              className="btn ghost"
-              href={`${apiDocsHref}/docs`}
-              target="_blank"
-              rel="noreferrer"
-            >
+            <a className="btn ghost" href={`${apiDocsBase}/docs`} target="_blank" rel="noreferrer">
               API docs
             </a>
           </div>
@@ -414,9 +446,16 @@ export default function App() {
         <section className="panel" id="status">
           <div className="panel-head">
             <h2>Platform status</h2>
-            <span className={`pill ${loading ? "warn" : error ? "bad" : "ok"}`}>
-              {loading ? "Connecting…" : error ? "Degraded" : "Live"}
-            </span>
+            <div className="panel-head-meta">
+              <span className={`pill ${loading ? "warn" : error ? "bad" : "ok"}`}>
+                {loading ? "Connecting…" : error ? "Degraded" : "Live"}
+              </span>
+              {lastFetchedAt && !loading && (
+                <span className="meta-refresh" title={lastFetchedAt}>
+                  Refreshed {relativeAgo(lastFetchedAt)}
+                </span>
+              )}
+            </div>
           </div>
 
           {error && (
@@ -488,14 +527,68 @@ export default function App() {
           </div>
         </section>
 
+        <section className="panel" id="devices">
+          <div className="panel-head">
+            <h2>Devices</h2>
+            <span className="pill ok">last seen</span>
+          </div>
+          <p className="muted-p" style={{ marginTop: 0 }}>
+            Registered in the database. <strong>Online</strong> means telemetry (or contact) within
+            the last {Math.round(DEVICE_STALE_MS / 1000)}s
+            (configurable via <code>VITE_DEVICE_STALE_MS</code>).
+          </p>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Device</th>
+                  <th>Zone</th>
+                  <th>Label</th>
+                  <th>Status</th>
+                  <th>Last seen</th>
+                </tr>
+              </thead>
+              <tbody>
+                {devices.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="muted-p">
+                      No devices — they are created when the first reading is ingested for a device
+                      id in a zone.
+                    </td>
+                  </tr>
+                )}
+                {devices.map((d) => {
+                  const st = connectionStatus(d.last_seen_at);
+                  return (
+                    <tr key={d.id}>
+                      <td className="mono">{d.external_id}</td>
+                      <td>{d.zone_slug}</td>
+                      <td>{d.label ?? "—"}</td>
+                      <td>
+                        <span className={`pill tiny ${st === "online" ? "ok" : st === "offline" ? "bad" : ""}`}>
+                          {st === "online" ? "online" : st === "offline" ? "offline" : "unknown"}
+                        </span>
+                      </td>
+                      <td className="mono">
+                        {relativeAgo(d.last_seen_at)}
+                        <span className="table-sub">{d.last_seen_at ? fmtTime(d.last_seen_at) : ""}</span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <section className="panel" id="charts">
           <div className="panel-head">
             <h2>Trend charts</h2>
             <span className="pill ok">Recent series</span>
           </div>
           <p className="muted-p" style={{ marginTop: 0 }}>
-            Latest points in chronological order (combined temperature and smoke). Filter by device
-            or show the most recent readings across all devices.
+            Temperature, smoke, and flame (step line 0–1 when present). Filter by device or show the
+            most recent readings across all devices.
           </p>
           <div className="chart-controls">
             <label className="chart-label">

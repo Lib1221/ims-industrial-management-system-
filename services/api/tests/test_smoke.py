@@ -19,3 +19,11 @@ def test_root_lists_routes():
     body = r.json()
     assert isinstance(body, dict)
     assert "login" in body
+    assert "devices" in body
+
+
+def test_devices_list_ok():
+    c = TestClient(app)
+    r = c.get("/api/v1/devices")
+    assert r.status_code == 200
+    assert isinstance(r.json(), list)

@@ -90,6 +90,7 @@ def root():
         "message": "Industrial Management System API",
         "docs": "/docs",
         "telemetry": "/api/v1/telemetry",
+        "devices": "/api/v1/devices",
         "zones": "/api/v1/zones",
         "alarms": "/api/v1/alarms",
         "overview": "/api/v1/overview",
