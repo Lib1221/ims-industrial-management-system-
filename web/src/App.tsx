@@ -47,6 +47,15 @@ type AlarmRow = {
   acknowledged_at: string | null;
 };
 
+type AuditRow = {
+  id: number;
+  event_type: string;
+  summary: string;
+  detail: Record<string, unknown> | null;
+  actor: string | null;
+  created_at: string;
+};
+
 function fmtTime(iso: string) {
   try {
     return new Intl.DateTimeFormat(undefined, {
@@ -64,6 +73,7 @@ export default function App() {
   const [zones, setZones] = useState<ZoneRow[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryRow[]>([]);
   const [alarms, setAlarms] = useState<AlarmRow[]>([]);
+  const [auditLog, setAuditLog] = useState<AuditRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [ackBusy, setAckBusy] = useState<number | null>(null);
@@ -71,12 +81,13 @@ export default function App() {
   const load = useCallback(async () => {
     setError(null);
     try {
-      const [st, ov, zn, tel, al] = await Promise.all([
+      const [st, ov, zn, tel, al, au] = await Promise.all([
         fetch(apiUrl("/api/v1/status")),
         fetch(apiUrl("/api/v1/overview")),
         fetch(apiUrl("/api/v1/zones")),
         fetch(apiUrl("/api/v1/telemetry/recent?limit=40")),
         fetch(apiUrl("/api/v1/alarms?limit=50")),
+        fetch(apiUrl("/api/v1/audit/recent?limit=35")),
       ]);
       if (!st.ok) throw new Error(`status HTTP ${st.status}`);
       setStatus((await st.json()) as StatusPayload);
@@ -92,9 +103,13 @@ export default function App() {
 
       if (al.ok) setAlarms((await al.json()) as AlarmRow[]);
       else setAlarms([]);
+
+      if (au.ok) setAuditLog((await au.json()) as AuditRow[]);
+      else setAuditLog([]);
     } catch (e) {
       setStatus(null);
       setOverview(null);
+      setAuditLog([]);
       setError(e instanceof Error ? e.message : "Could not reach API");
     } finally {
       setLoading(false);
@@ -144,6 +159,8 @@ export default function App() {
           <a href="#overview">Overview</a>
           <a href="#live">Live data</a>
           <a href="#alarms">Alarms</a>
+          <a href="#audit">Audit</a>
+          <a href="#export">Export</a>
         </nav>
       </header>
 
@@ -323,6 +340,70 @@ export default function App() {
           </div>
         </section>
 
+        <section className="panel" id="export">
+          <div className="panel-head">
+            <h2>Data export</h2>
+          </div>
+          <p className="muted-p" style={{ marginTop: 0 }}>
+            Download CSV snapshots for reporting and compliance. Rows are capped server-side (
+            default 5000).
+          </p>
+          <div className="hero-actions" style={{ marginTop: "0.75rem" }}>
+            <a
+              className="btn primary"
+              href={apiUrl("/api/v1/export/alarms.csv")}
+              download="ims-alarms.csv"
+            >
+              Alarms CSV
+            </a>
+            <a
+              className="btn ghost"
+              href={apiUrl("/api/v1/export/telemetry.csv")}
+              download="ims-telemetry.csv"
+            >
+              Telemetry CSV
+            </a>
+          </div>
+        </section>
+
+        <section className="panel" id="audit">
+          <div className="panel-head">
+            <h2>Audit trail</h2>
+          </div>
+          <p className="muted-p" style={{ marginTop: 0 }}>
+            Alarm lifecycle events and acknowledgements (optional operator name via API).
+          </p>
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Event</th>
+                  <th>Summary</th>
+                  <th>Actor</th>
+                </tr>
+              </thead>
+              <tbody>
+                {auditLog.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="muted-p">
+                      No audit entries yet — trigger an alarm or acknowledge one.
+                    </td>
+                  </tr>
+                )}
+                {auditLog.map((ev) => (
+                  <tr key={ev.id}>
+                    <td className="mono">{fmtTime(ev.created_at)}</td>
+                    <td>{ev.event_type}</td>
+                    <td>{ev.summary}</td>
+                    <td>{ev.actor ?? "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
         <section className="panel muted" id="roadmap">
           <h2>Deliverables coverage</h2>
           <ul className="roadmap">
@@ -335,8 +416,12 @@ export default function App() {
               Telemetry ingestion (HTTP + MQTT worker), multi-sensor alarm rules
             </li>
             <li>
+              <span className="dot done" />
+              Audit trail, CSV export, optional SMTP alerts for critical alarms
+            </li>
+            <li>
               <span className="dot progress" />
-              Notifications (email/SMS), audit export
+              Authenticated operators (JWT), SMS/push gateways, live charts
             </li>
             <li>
               <span className="dot" />

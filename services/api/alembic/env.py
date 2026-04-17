@@ -4,7 +4,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from app.config import settings
-from app.models import Alarm, Base, Device, TelemetryReading, Zone
+from app.models import Alarm, AuditEvent, Base, Device, TelemetryReading, Zone
 
 config = context.config
 if config.config_file_name is not None:

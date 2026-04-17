@@ -30,6 +30,15 @@ class Settings(BaseSettings):
     # Require smoke + heat for critical if flame is false (reduces dust false positives)
     rule_require_smoke_and_temp_for_critical: bool = True
 
+    # Optional SMTP for critical alarm emails (comma-separated recipients)
+    smtp_host: str | None = None
+    smtp_port: int = 587
+    smtp_user: str | None = None
+    smtp_password: str | None = None
+    smtp_from: str | None = None
+    smtp_use_ssl: bool = False  # if True, use SMTP_SSL on smtp_port (e.g. 465)
+    notify_emails: str = ""
+
 
 settings = Settings()
 

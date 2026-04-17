@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from app.db import get_db
 from app.models import Alarm, Device, Zone
 from app.schemas import AlarmAckBody, AlarmOut
+from app.services import audit as audit_svc
 
 router = APIRouter(prefix="/alarms")
 
@@ -59,12 +60,25 @@ def acknowledge_alarm(
     if a.status != "active":
         raise HTTPException(status_code=400, detail="Alarm is not active")
 
+    dev = db.get(Device, a.device_id)
+    if not dev:
+        raise HTTPException(status_code=500, detail="Device missing for alarm")
+
+    actor = body.operator.strip() if body and body.operator else None
+
+    audit_svc.log_event(
+        db,
+        event_type="alarm_acknowledged",
+        summary=f"Alarm #{alarm_id} acknowledged ({a.level}) · {dev.external_id}",
+        detail={"alarm_id": alarm_id, "level": a.level},
+        actor=actor,
+    )
+
     a.status = "acknowledged"
     a.acknowledged_at = datetime.now(timezone.utc)
 
     db.commit()
     db.refresh(a)
-    dev = db.get(Device, a.device_id)
     zone = db.get(Zone, a.zone_id)
     assert dev and zone
     return AlarmOut(

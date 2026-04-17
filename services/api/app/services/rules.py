@@ -3,6 +3,8 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import Alarm, Device, TelemetryReading, Zone
+from app.services import audit as audit_svc
+from app.services import notifications as notify_svc
 
 
 def _has_active_alarm(session: Session, *, device_id: int, level: str) -> bool:
@@ -14,6 +16,47 @@ def _has_active_alarm(session: Session, *, device_id: int, level: str) -> bool:
         )
     ).first()
     return row is not None
+
+
+def _emit_alarm(
+    session: Session,
+    *,
+    device: Device,
+    zone: Zone,
+    level: str,
+    msg: str,
+) -> Alarm:
+    al = Alarm(
+        device_id=device.id,
+        zone_id=zone.id,
+        level=level,
+        status="active",
+        message=msg or f"{level} condition (policy)",
+    )
+    session.add(al)
+    session.flush()
+
+    audit_svc.log_event(
+        session,
+        event_type=f"alarm_{level}",
+        summary=f"{level.upper()} alarm · {zone.slug} · {device.external_id}",
+        detail={
+            "alarm_id": al.id,
+            "zone_slug": zone.slug,
+            "device_external_id": device.external_id,
+            "message": al.message,
+        },
+    )
+
+    if level == "critical":
+        notify_svc.send_critical_alarm_notice(
+            zone_slug=zone.slug,
+            device_external_id=device.external_id,
+            alarm_message=al.message,
+            alarm_id=al.id,
+        )
+
+    return al
 
 
 def evaluate_and_raise_alarms(
@@ -66,15 +109,7 @@ def evaluate_and_raise_alarms(
     msg = "; ".join(dict.fromkeys(parts))
 
     if critical and not _has_active_alarm(session, device_id=device.id, level="critical"):
-        session.add(
-            Alarm(
-                device_id=device.id,
-                zone_id=zone.id,
-                level="critical",
-                status="active",
-                message=msg or "Critical condition (policy)",
-            )
-        )
+        _emit_alarm(session, device=device, zone=zone, level="critical", msg=msg or "Critical condition (policy)")
         return
 
     if (
@@ -82,12 +117,4 @@ def evaluate_and_raise_alarms(
         and not critical
         and not _has_active_alarm(session, device_id=device.id, level="warning")
     ):
-        session.add(
-            Alarm(
-                device_id=device.id,
-                zone_id=zone.id,
-                level="warning",
-                status="active",
-                message=msg or "Warning condition (policy)",
-            )
-        )
+        _emit_alarm(session, device=device, zone=zone, level="warning", msg=msg or "Warning condition (policy)")

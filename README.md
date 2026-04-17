@@ -72,8 +72,11 @@ mosquitto_pub -h 127.0.0.1 -p 1883 -t ims/zone/zone-a/telemetry \
 | `POST /api/v1/telemetry` | Ingest one reading (same JSON shape as MQTT body) |
 | `GET /api/v1/telemetry/recent` | Latest readings for the dashboard table |
 | `GET /api/v1/alarms` | Alarm history (`?status=active` filter) |
-| `PATCH /api/v1/alarms/{id}/acknowledge` | Acknowledge an active alarm |
+| `PATCH /api/v1/alarms/{id}/acknowledge` | Acknowledge an active alarm (writes audit row) |
+| `GET /api/v1/audit/recent` | Compliance-style audit trail |
+| `GET /api/v1/export/alarms.csv` | CSV download of alarms (`?limit=`) |
+| `GET /api/v1/export/telemetry.csv` | CSV download of telemetry (`?limit=`) |
 
-Alarm thresholds are configurable via environment (see `.env.example`).
+Alarm thresholds are configurable via environment (see `.env.example`). Optional **SMTP** (`SMTP_*`, `NOTIFY_EMAILS`) sends email when a **critical** alarm is created.
 
 MQTT contract draft: [docs/mqtt-contract-v1.md](docs/mqtt-contract-v1.md).

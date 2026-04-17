@@ -63,3 +63,12 @@ class OverviewOut(BaseModel):
     devices: int
     readings_last_hour: int
     active_alarms: int
+
+
+class AuditOut(BaseModel):
+    id: int
+    event_type: str
+    summary: str
+    detail: dict | None
+    actor: str | None
+    created_at: datetime
