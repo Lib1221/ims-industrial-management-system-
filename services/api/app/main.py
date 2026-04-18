@@ -11,13 +11,16 @@ from app.config import cors_origin_list, settings
 from app.db import check_db, get_engine, get_session_factory
 from app.routers import api_router
 from app.services.ingest import seed_demo_if_empty
+from app.services.users_seed import seed_admin_if_empty
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     sess = get_session_factory()()
     try:
-        if seed_demo_if_empty(sess):
+        seeded_zones = seed_demo_if_empty(sess)
+        seeded_admin = seed_admin_if_empty(sess)
+        if seeded_zones or seeded_admin:
             sess.commit()
         else:
             sess.rollback()
@@ -26,7 +29,12 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title=settings.api_title, version="0.3.0", lifespan=lifespan)
+app = FastAPI(
+    title=settings.api_title,
+    version="1.0.0",
+    lifespan=lifespan,
+    swagger_ui_parameters={"persistAuthorization": True},
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -88,4 +96,7 @@ def root():
         "audit": "/api/v1/audit/recent",
         "export_alarms_csv": "/api/v1/export/alarms.csv",
         "export_telemetry_csv": "/api/v1/export/telemetry.csv",
+        "login": "/api/v1/auth/login",
+        "telemetry_series": "/api/v1/telemetry/series",
+        "device_command": "/api/v1/control/devices/{external_id}/command",
     }

@@ -4,6 +4,7 @@ from app.models.device import Device
 from app.models.telemetry import TelemetryReading
 from app.models.alarm import Alarm
 from app.models.audit import AuditEvent
+from app.models.user import User
 
 __all__ = [
     "Base",
@@ -12,4 +13,5 @@ __all__ = [
     "TelemetryReading",
     "Alarm",
     "AuditEvent",
+    "User",
 ]

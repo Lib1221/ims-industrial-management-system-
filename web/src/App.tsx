@@ -1,5 +1,12 @@
-import { useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 import { apiUrl } from "./api";
+import {
+  bearerHeaders,
+  clearAccessToken,
+  getAccessToken,
+  setAccessToken,
+} from "./auth";
+import TelemetryChart, { type ChartPoint } from "./TelemetryChart";
 
 type StatusPayload = {
   module: string;
@@ -56,6 +63,12 @@ type AuditRow = {
   created_at: string;
 };
 
+type UserMe = {
+  id: number;
+  username: string;
+  role: string;
+};
+
 function fmtTime(iso: string) {
   try {
     return new Intl.DateTimeFormat(undefined, {
@@ -68,26 +81,69 @@ function fmtTime(iso: string) {
 }
 
 export default function App() {
+  const [sessionToken, setSessionToken] = useState<string | null>(() => getAccessToken());
+  const [user, setUser] = useState<UserMe | null>(null);
+  const [loginUser, setLoginUser] = useState("");
+  const [loginPass, setLoginPass] = useState("");
+  const [loginBusy, setLoginBusy] = useState(false);
+
   const [status, setStatus] = useState<StatusPayload | null>(null);
   const [overview, setOverview] = useState<OverviewPayload | null>(null);
   const [zones, setZones] = useState<ZoneRow[]>([]);
   const [telemetry, setTelemetry] = useState<TelemetryRow[]>([]);
+  const [chartPoints, setChartPoints] = useState<ChartPoint[]>([]);
+  const [chartDevice, setChartDevice] = useState("");
   const [alarms, setAlarms] = useState<AlarmRow[]>([]);
   const [auditLog, setAuditLog] = useState<AuditRow[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [ackBusy, setAckBusy] = useState<number | null>(null);
 
+  const [cmdDevice, setCmdDevice] = useState("");
+  const [cmdAction, setCmdAction] = useState("extinguisher_arm");
+  const [cmdBusy, setCmdBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const t = getAccessToken();
+      if (!t) {
+        setUser(null);
+        return;
+      }
+      try {
+        const res = await fetch(apiUrl("/api/v1/auth/me"), { headers: bearerHeaders(t) });
+        if (!res.ok) throw new Error("session");
+        const me = (await res.json()) as UserMe;
+        if (!cancelled) setUser(me);
+      } catch {
+        clearAccessToken();
+        setSessionToken(null);
+        if (!cancelled) setUser(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [sessionToken]);
+
   const load = useCallback(async () => {
     setError(null);
+    const t = sessionToken ?? getAccessToken();
     try {
-      const [st, ov, zn, tel, al, au] = await Promise.all([
+      const sq = new URLSearchParams({ limit: "120" });
+      if (chartDevice) sq.set("device", chartDevice);
+
+      const [st, ov, zn, tel, ser, al, au] = await Promise.all([
         fetch(apiUrl("/api/v1/status")),
         fetch(apiUrl("/api/v1/overview")),
         fetch(apiUrl("/api/v1/zones")),
         fetch(apiUrl("/api/v1/telemetry/recent?limit=40")),
+        fetch(apiUrl(`/api/v1/telemetry/series?${sq}`)),
         fetch(apiUrl("/api/v1/alarms?limit=50")),
-        fetch(apiUrl("/api/v1/audit/recent?limit=35")),
+        t
+          ? fetch(apiUrl("/api/v1/audit/recent?limit=35"), { headers: bearerHeaders(t) })
+          : Promise.resolve(new Response(null, { status: 401 })),
       ]);
       if (!st.ok) throw new Error(`status HTTP ${st.status}`);
       setStatus((await st.json()) as StatusPayload);
@@ -101,6 +157,21 @@ export default function App() {
       if (tel.ok) setTelemetry((await tel.json()) as TelemetryRow[]);
       else setTelemetry([]);
 
+      if (ser.ok) {
+        const rows = (await ser.json()) as TelemetryRow[];
+        setChartPoints(
+          rows.map((r) => ({
+            t: new Date(r.recorded_at).toLocaleTimeString(undefined, {
+              hour: "2-digit",
+              minute: "2-digit",
+              second: "2-digit",
+            }),
+            temperature_c: r.temperature_c,
+            smoke_ppm: r.smoke_ppm,
+          })),
+        );
+      } else setChartPoints([]);
+
       if (al.ok) setAlarms((await al.json()) as AlarmRow[]);
       else setAlarms([]);
 
@@ -110,11 +181,12 @@ export default function App() {
       setStatus(null);
       setOverview(null);
       setAuditLog([]);
+      setChartPoints([]);
       setError(e instanceof Error ? e.message : "Could not reach API");
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [sessionToken, chartDevice]);
 
   useEffect(() => {
     load();
@@ -122,12 +194,86 @@ export default function App() {
     return () => window.clearInterval(id);
   }, [load]);
 
+  const uniqueDeviceIds = useMemo(
+    () => [...new Set(telemetry.map((x) => x.external_id))].sort(),
+    [telemetry],
+  );
+
+  useEffect(() => {
+    if (uniqueDeviceIds.length === 0) return;
+    if (cmdDevice && !uniqueDeviceIds.includes(cmdDevice)) {
+      setCmdDevice(uniqueDeviceIds[0] ?? "");
+    }
+    if (!cmdDevice && uniqueDeviceIds[0]) setCmdDevice(uniqueDeviceIds[0]);
+  }, [uniqueDeviceIds, cmdDevice]);
+
+  const onLogin = async (e: FormEvent) => {
+    e.preventDefault();
+    setLoginBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(apiUrl("/api/v1/auth/login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: loginUser.trim(),
+          password: loginPass,
+        }),
+      });
+      if (!res.ok) throw new Error("Invalid username or password");
+      const body = (await res.json()) as { access_token: string };
+      setAccessToken(body.access_token);
+      setSessionToken(body.access_token);
+      setLoginPass("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Login failed");
+    } finally {
+      setLoginBusy(false);
+    }
+  };
+
+  const onLogout = () => {
+    clearAccessToken();
+    setSessionToken(null);
+    setUser(null);
+    setAuditLog([]);
+  };
+
+  const downloadCsv = async (path: string, filename: string) => {
+    const tok = sessionToken ?? getAccessToken();
+    if (!tok) {
+      setError("Sign in to download CSV exports.");
+      return;
+    }
+    try {
+      const res = await fetch(apiUrl(path), { headers: bearerHeaders(tok) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Download failed");
+    }
+  };
+
   const acknowledge = async (alarmId: number) => {
+    const tok = sessionToken ?? getAccessToken();
+    if (!tok) {
+      setError("Sign in as operator or admin to acknowledge alarms.");
+      return;
+    }
     setAckBusy(alarmId);
     try {
       const res = await fetch(apiUrl(`/api/v1/alarms/${alarmId}/acknowledge`), {
         method: "PATCH",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...bearerHeaders(tok),
+        },
         body: JSON.stringify({}),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -139,11 +285,46 @@ export default function App() {
     }
   };
 
+  const sendCommand = async (e: FormEvent) => {
+    e.preventDefault();
+    const tok = sessionToken ?? getAccessToken();
+    if (!tok || user?.role !== "admin") return;
+    if (!cmdDevice.trim()) {
+      setError("Choose a device for the command.");
+      return;
+    }
+    setCmdBusy(true);
+    setError(null);
+    try {
+      const res = await fetch(
+        apiUrl(`/api/v1/control/devices/${encodeURIComponent(cmdDevice.trim())}/command`),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...bearerHeaders(tok),
+          },
+          body: JSON.stringify({ action: cmdAction }),
+        },
+      );
+      if (!res.ok) {
+        const detail = await res.text();
+        throw new Error(detail || `HTTP ${res.status}`);
+      }
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Command failed");
+    } finally {
+      setCmdBusy(false);
+    }
+  };
+
   const apiDocsHref =
-    import.meta.env.VITE_API_BASE?.replace(/\/$/, "") ??
-    "http://127.0.0.1:8000";
+    import.meta.env.VITE_API_BASE?.replace(/\/$/, "") ?? "http://127.0.0.1:8000";
 
   const activeAlarms = alarms.filter((a) => a.status === "active");
+  const canExport = Boolean(sessionToken ?? getAccessToken());
+  const canAckRoles = user && (user.role === "admin" || user.role === "operator");
 
   return (
     <div className="page">
@@ -157,11 +338,50 @@ export default function App() {
         </div>
         <nav className="nav-links">
           <a href="#overview">Overview</a>
+          <a href="#charts">Charts</a>
           <a href="#live">Live data</a>
           <a href="#alarms">Alarms</a>
           <a href="#audit">Audit</a>
           <a href="#export">Export</a>
+          {user?.role === "admin" && <a href="#control">Control</a>}
         </nav>
+
+        <div className="auth-bar">
+          {user ? (
+            <>
+              <span className="auth-user" title={user.role}>
+                {user.username}
+                <span className="auth-role"> · {user.role}</span>
+              </span>
+              <button type="button" className="btn ghost small" onClick={onLogout}>
+                Sign out
+              </button>
+            </>
+          ) : (
+            <form className="auth-form" onSubmit={onLogin}>
+              <input
+                className="auth-input"
+                name="username"
+                autoComplete="username"
+                placeholder="User"
+                value={loginUser}
+                onChange={(e) => setLoginUser(e.target.value)}
+              />
+              <input
+                className="auth-input"
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="Password"
+                value={loginPass}
+                onChange={(e) => setLoginPass(e.target.value)}
+              />
+              <button type="submit" className="btn primary small" disabled={loginBusy}>
+                {loginBusy ? "…" : "Sign in"}
+              </button>
+            </form>
+          )}
+        </div>
       </header>
 
       <main>
@@ -171,8 +391,10 @@ export default function App() {
             IoT fire module <span className="accent">dashboard</span>
           </h1>
           <p className="lede">
-            Zones, sensor telemetry, and alarm workflow backed by PostgreSQL. MQTT ingestion runs
-            via the worker; HTTP <code>POST /api/v1/telemetry</code> works for simulators and tests.
+            Zones, sensor telemetry, and alarm workflow backed by PostgreSQL. MQTT ingestion runs via
+            the worker; HTTP <code>POST /api/v1/telemetry</code> works for simulators and tests.
+            Operators sign in for acknowledgements, audit, and CSV export; admins can publish remote
+            commands over MQTT.
           </p>
           <div className="hero-actions">
             <button type="button" className="btn primary" onClick={load}>
@@ -199,8 +421,8 @@ export default function App() {
 
           {error && (
             <div className="banner error">
-              <strong>API issue.</strong> Ensure Postgres, migrations (
-              <code>alembic upgrade head</code>), and <code>uvicorn</code> are running.
+              <strong>Issue.</strong> Check API logs, Postgres, and migrations (
+              <code>alembic upgrade head</code>).
               <span className="banner-detail">{error}</span>
             </div>
           )}
@@ -252,7 +474,9 @@ export default function App() {
             <h2>Zones</h2>
           </div>
           <div className="zone-grid">
-            {zones.length === 0 && <p className="muted-p">No zones yet (seed runs on first API start).</p>}
+            {zones.length === 0 && (
+              <p className="muted-p">No zones yet (seed runs on first API start).</p>
+            )}
             {zones.map((z) => (
               <article key={z.id} className="zone-card">
                 <h3>{z.name}</h3>
@@ -262,6 +486,38 @@ export default function App() {
               </article>
             ))}
           </div>
+        </section>
+
+        <section className="panel" id="charts">
+          <div className="panel-head">
+            <h2>Trend charts</h2>
+            <span className="pill ok">Recent series</span>
+          </div>
+          <p className="muted-p" style={{ marginTop: 0 }}>
+            Latest points in chronological order (combined temperature and smoke). Filter by device
+            or show the most recent readings across all devices.
+          </p>
+          <div className="chart-controls">
+            <label className="chart-label">
+              Device filter
+              <select
+                className="chart-select"
+                value={chartDevice}
+                onChange={(e) => setChartDevice(e.target.value)}
+              >
+                <option value="">All recent (any device)</option>
+                {uniqueDeviceIds.map((id) => (
+                  <option key={id} value={id}>
+                    {id}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <TelemetryChart
+            data={chartPoints}
+            emptyHint="No series data yet — ingest telemetry via HTTP or MQTT."
+          />
         </section>
 
         <section className="panel" id="live">
@@ -284,7 +540,8 @@ export default function App() {
                 {telemetry.length === 0 && (
                   <tr>
                     <td colSpan={6} className="muted-p">
-                      No readings — POST sample JSON to <code>/api/v1/telemetry</code> or run the MQTT worker.
+                      No readings — POST sample JSON to <code>/api/v1/telemetry</code> or run the MQTT
+                      worker.
                     </td>
                   </tr>
                 )}
@@ -309,9 +566,7 @@ export default function App() {
             <span className="pill warn">{activeAlarms.length} active</span>
           </div>
           <div className="alarm-list">
-            {alarms.length === 0 && (
-              <p className="muted-p">No alarm history yet.</p>
-            )}
+            {alarms.length === 0 && <p className="muted-p">No alarm history yet.</p>}
             {alarms.map((a) => (
               <article
                 key={a.id}
@@ -329,7 +584,8 @@ export default function App() {
                   <button
                     type="button"
                     className="btn ghost small"
-                    disabled={ackBusy === a.id}
+                    disabled={ackBusy === a.id || !canAckRoles}
+                    title={!canAckRoles ? "Sign in as operator or admin" : undefined}
                     onClick={() => acknowledge(a.id)}
                   >
                     {ackBusy === a.id ? "Acknowledging…" : "Acknowledge"}
@@ -340,29 +596,81 @@ export default function App() {
           </div>
         </section>
 
+        {user?.role === "admin" && (
+          <section className="panel control-panel" id="control">
+            <div className="panel-head">
+              <h2>Remote control</h2>
+              <span className="pill warn">Admin · MQTT</span>
+            </div>
+            <p className="muted-p" style={{ marginTop: 0 }}>
+              Publishes JSON to <code>ims/device/&lt;id&gt;/cmd</code>. The ECE firmware must enforce
+              safety interlocks before actuating pumps or relays.
+            </p>
+            <form className="control-form" onSubmit={sendCommand}>
+              <label className="chart-label">
+                Device
+                <select
+                  className="chart-select"
+                  value={cmdDevice}
+                  onChange={(e) => setCmdDevice(e.target.value)}
+                  required
+                >
+                  <option value="" disabled>
+                    Select device…
+                  </option>
+                  {uniqueDeviceIds.map((id) => (
+                    <option key={id} value={id}>
+                      {id}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="chart-label">
+                Action
+                <select
+                  className="chart-select"
+                  value={cmdAction}
+                  onChange={(e) => setCmdAction(e.target.value)}
+                >
+                  <option value="extinguisher_arm">extinguisher_arm</option>
+                  <option value="extinguisher_release">extinguisher_release</option>
+                  <option value="relay_test">relay_test</option>
+                </select>
+              </label>
+              <button type="submit" className="btn primary" disabled={cmdBusy || uniqueDeviceIds.length === 0}>
+                {cmdBusy ? "Sending…" : "Send command"}
+              </button>
+            </form>
+          </section>
+        )}
+
         <section className="panel" id="export">
           <div className="panel-head">
             <h2>Data export</h2>
           </div>
           <p className="muted-p" style={{ marginTop: 0 }}>
-            Download CSV snapshots for reporting and compliance. Rows are capped server-side (
-            default 5000).
+            Download CSV snapshots for reporting and compliance. Requires viewer, operator, or admin
+            session (JWT).
           </p>
           <div className="hero-actions" style={{ marginTop: "0.75rem" }}>
-            <a
+            <button
+              type="button"
               className="btn primary"
-              href={apiUrl("/api/v1/export/alarms.csv")}
-              download="ims-alarms.csv"
+              disabled={!canExport}
+              title={!canExport ? "Sign in to export" : undefined}
+              onClick={() => downloadCsv("/api/v1/export/alarms.csv", "ims-alarms.csv")}
             >
               Alarms CSV
-            </a>
-            <a
+            </button>
+            <button
+              type="button"
               className="btn ghost"
-              href={apiUrl("/api/v1/export/telemetry.csv")}
-              download="ims-telemetry.csv"
+              disabled={!canExport}
+              title={!canExport ? "Sign in to export" : undefined}
+              onClick={() => downloadCsv("/api/v1/export/telemetry.csv", "ims-telemetry.csv")}
             >
               Telemetry CSV
-            </a>
+            </button>
           </div>
         </section>
 
@@ -371,8 +679,14 @@ export default function App() {
             <h2>Audit trail</h2>
           </div>
           <p className="muted-p" style={{ marginTop: 0 }}>
-            Alarm lifecycle events and acknowledgements (optional operator name via API).
+            Alarm lifecycle events, acknowledgements, and device commands. Sign in to load this
+            table.
           </p>
+          {!sessionToken && (
+            <p className="muted-p" style={{ marginTop: "0.5rem" }}>
+              Not signed in — audit entries are hidden.
+            </p>
+          )}
           <div className="table-wrap">
             <table className="data-table">
               <thead>
@@ -387,7 +701,9 @@ export default function App() {
                 {auditLog.length === 0 && (
                   <tr>
                     <td colSpan={4} className="muted-p">
-                      No audit entries yet — trigger an alarm or acknowledge one.
+                      {sessionToken
+                        ? "No audit entries yet — trigger an alarm or acknowledge one."
+                        : "—"}
                     </td>
                   </tr>
                 )}
@@ -420,8 +736,8 @@ export default function App() {
               Audit trail, CSV export, optional SMTP alerts for critical alarms
             </li>
             <li>
-              <span className="dot progress" />
-              Authenticated operators (JWT), SMS/push gateways, live charts
+              <span className="dot done" />
+              Authenticated operators (JWT), MQTT remote commands, live charts
             </li>
             <li>
               <span className="dot" />

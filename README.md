@@ -45,6 +45,16 @@ Then open [http://127.0.0.1:5173](http://127.0.0.1:5173) with the API running on
 
 For a static build without the proxy, set `VITE_API_BASE` (see `web/.env.example`) so the browser can reach the API, and allow that origin in `CORS_ORIGINS` for the API.
 
+### Full stack with Docker Compose
+
+From the repo root (copy `.env.example` → `.env` first):
+
+```bash
+docker compose -f infra/docker-compose.yml up -d --build
+```
+
+This builds and starts **PostgreSQL**, **Mosquitto**, the **API** (runs `alembic upgrade head` then Uvicorn), and the **MQTT worker**. API: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs). Set `JWT_SECRET`, `ADMIN_INITIAL_PASSWORD`, and optional `DEVICE_API_KEY` in `.env` before production.
+
 ### MQTT worker (optional)
 
 With Mosquitto running and the API up:
@@ -54,7 +64,7 @@ cd services/worker
 ../../.venv/bin/python main.py
 ```
 
-It subscribes to `ims/zone/+/telemetry` and POSTs payloads to `/api/v1/telemetry`. Override `IMS_API_BASE`, `MQTT_BROKER`, `MQTT_PORT` if needed.
+It subscribes to `ims/zone/+/telemetry` and POSTs payloads to `/api/v1/telemetry`. Override `IMS_API_BASE`, `MQTT_BROKER`, `MQTT_PORT` if needed. If the API enforces `DEVICE_API_KEY`, set `IMS_DEVICE_API_KEY` or `DEVICE_API_KEY` for the worker.
 
 Quick broker test (with worker + API running):
 
@@ -67,16 +77,23 @@ mosquitto_pub -h 127.0.0.1 -p 1883 -t ims/zone/zone-a/telemetry \
 
 | Endpoint | Purpose |
 |----------|---------|
+| `POST /api/v1/auth/login` | JWT (roles: admin, operator, viewer) |
+| `GET /api/v1/auth/me` | Current user (requires `Authorization: Bearer`) |
+| `POST /api/v1/control/devices/{id}/command` | Admin MQTT command to `ims/device/{id}/cmd` |
+| `GET /api/v1/telemetry/series` | Chronological points for charts (`?device=`, `?limit=`) |
 | `GET /api/v1/overview` | Zone/device counts, readings in last hour, active alarms |
 | `GET /api/v1/zones` | Registered zones (seeded demo + auto-created from telemetry) |
 | `POST /api/v1/telemetry` | Ingest one reading (same JSON shape as MQTT body) |
 | `GET /api/v1/telemetry/recent` | Latest readings for the dashboard table |
 | `GET /api/v1/alarms` | Alarm history (`?status=active` filter) |
-| `PATCH /api/v1/alarms/{id}/acknowledge` | Acknowledge an active alarm (writes audit row) |
-| `GET /api/v1/audit/recent` | Compliance-style audit trail |
-| `GET /api/v1/export/alarms.csv` | CSV download of alarms (`?limit=`) |
-| `GET /api/v1/export/telemetry.csv` | CSV download of telemetry (`?limit=`) |
+| `PATCH /api/v1/alarms/{id}/acknowledge` | Acknowledge an active alarm (JWT: operator/admin) |
+| `GET /api/v1/audit/recent` | Audit trail (JWT: viewer+) |
+| `GET /api/v1/export/alarms.csv` | CSV download of alarms (`?limit=`, JWT: viewer+) |
+| `GET /api/v1/export/telemetry.csv` | CSV download of telemetry (`?limit=`, JWT: viewer+) |
 
 Alarm thresholds are configurable via environment (see `.env.example`). Optional **SMTP** (`SMTP_*`, `NOTIFY_EMAILS`) sends email when a **critical** alarm is created.
 
-MQTT contract draft: [docs/mqtt-contract-v1.md](docs/mqtt-contract-v1.md).
+- Architecture: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- Operator guide: [docs/USER_GUIDE.md](docs/USER_GUIDE.md)
+- ECE integration: [docs/ECE_INTEGRATION.md](docs/ECE_INTEGRATION.md)
+- MQTT contract: [docs/mqtt-contract-v1.md](docs/mqtt-contract-v1.md)

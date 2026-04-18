@@ -6,7 +6,8 @@ from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.db import get_db
-from app.models import Alarm, Device, Zone
+from app.deps_auth import require_roles
+from app.models import Alarm, Device, User, Zone
 from app.schemas import AlarmAckBody, AlarmOut
 from app.services import audit as audit_svc
 
@@ -53,6 +54,7 @@ def acknowledge_alarm(
     alarm_id: int,
     body: AlarmAckBody | None = None,
     db: Session = Depends(get_db),
+    actor_user: User = Depends(require_roles("admin", "operator")),
 ):
     a = db.get(Alarm, alarm_id)
     if not a:
@@ -64,7 +66,7 @@ def acknowledge_alarm(
     if not dev:
         raise HTTPException(status_code=500, detail="Device missing for alarm")
 
-    actor = body.operator.strip() if body and body.operator else None
+    actor = (body.operator.strip() if body and body.operator else None) or actor_user.username
 
     audit_svc.log_event(
         db,

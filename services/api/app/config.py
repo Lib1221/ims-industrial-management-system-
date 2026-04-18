@@ -39,6 +39,20 @@ class Settings(BaseSettings):
     smtp_use_ssl: bool = False  # if True, use SMTP_SSL on smtp_port (e.g. 465)
     notify_emails: str = ""
 
+    # JWT (set JWT_SECRET in production — min 32 random bytes)
+    jwt_secret: str = "dev-only-change-me-use-env-jwt-secret-32chars-min"
+    jwt_expire_minutes: int = 60 * 24
+
+    # Bootstrap admin user (seed on first DB init if no users exist)
+    admin_username: str = "admin"
+    admin_initial_password: str = "changeme"
+
+    # Optional: require this header value on POST /telemetry when set (device/simulator auth)
+    device_api_key: str | None = None
+
+    # Broker URL for operator commands (must match worker / ECE)
+    mqtt_url: str = "mqtt://localhost:1883"
+
 
 settings = Settings()
 

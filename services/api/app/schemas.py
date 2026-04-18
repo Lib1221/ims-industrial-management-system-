@@ -18,6 +18,7 @@ class DeviceOut(BaseModel):
     zone_id: int
     external_id: str
     label: str | None
+    last_seen_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -72,3 +73,32 @@ class AuditOut(BaseModel):
     detail: dict | None
     actor: str | None
     created_at: datetime
+
+
+class LoginIn(BaseModel):
+    username: str = Field(min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenOut(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    role: str
+    username: str
+
+
+class UserPublic(BaseModel):
+    id: int
+    username: str
+    role: str
+
+
+class DeviceCommandIn(BaseModel):
+    """Payload published to MQTT topic ims/device/{external_id}/cmd — coordinate action strings with ECE."""
+
+    action: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        examples=["extinguisher_arm", "extinguisher_release", "relay_test"],
+    )

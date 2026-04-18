@@ -19,6 +19,7 @@ class Device(Base):
     zone_id: Mapped[int] = mapped_column(ForeignKey("zones.id", ondelete="CASCADE"), index=True)
     external_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     label: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     zone: Mapped["Zone"] = relationship(back_populates="devices")

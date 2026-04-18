@@ -3,9 +3,10 @@
 MQTT → IMS API ingestion. Subscribes to ims/zone/{slug}/telemetry (matches docs/mqtt-contract-v1.md).
 
 Environment:
-  IMS_API_BASE   API root (default http://127.0.0.1:8000)
-  MQTT_BROKER    hostname (default 127.0.0.1)
-  MQTT_PORT      port (default 1883)
+  IMS_API_BASE         API root (default http://127.0.0.1:8000)
+  MQTT_BROKER          hostname (default 127.0.0.1)
+  MQTT_PORT            port (default 1883)
+  IMS_DEVICE_API_KEY   optional; sent as X-Device-Api-Key when API DEVICE_API_KEY is set
 """
 from __future__ import annotations
 
@@ -37,7 +38,11 @@ def ingest_payload(api_base: str, zone_slug: str, payload: dict) -> None:
 
     raw = json.dumps(body).encode("utf-8")
     url = f"{api_base.rstrip('/')}/api/v1/telemetry"
-    req = Request(url, data=raw, headers={"Content-Type": "application/json"}, method="POST")
+    headers = {"Content-Type": "application/json"}
+    device_key = os.environ.get("IMS_DEVICE_API_KEY") or os.environ.get("DEVICE_API_KEY")
+    if device_key:
+        headers["X-Device-Api-Key"] = device_key
+    req = Request(url, data=raw, headers=headers, method="POST")
     urlopen(req, timeout=10)
 
 

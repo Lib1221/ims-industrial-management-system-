@@ -4,10 +4,14 @@ from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, Query
 
 from app.db import get_db
+from app.deps_auth import require_roles
 from app.models import AuditEvent
 from app.schemas import AuditOut
 
-router = APIRouter(prefix="/audit")
+router = APIRouter(
+    prefix="/audit",
+    dependencies=[Depends(require_roles("admin", "operator", "viewer"))],
+)
 
 
 @router.get("/recent", response_model=list[AuditOut])

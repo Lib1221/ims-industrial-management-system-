@@ -54,6 +54,7 @@ def ingest_telemetry(
         payload=payload,
     )
     session.add(reading)
+    device.last_seen_at = datetime.now(timezone.utc)
     session.flush()
 
     rules.evaluate_and_raise_alarms(session, device=device, zone=zone, reading=reading)

@@ -7,9 +7,13 @@ from sqlalchemy.orm import Session
 from fastapi import APIRouter, Depends, Query, Response
 
 from app.db import get_db
+from app.deps_auth import require_roles
 from app.models import Alarm, Device, TelemetryReading, Zone
 
-router = APIRouter(prefix="/export")
+router = APIRouter(
+    prefix="/export",
+    dependencies=[Depends(require_roles("admin", "operator", "viewer"))],
+)
 
 
 @router.get("/alarms.csv")
