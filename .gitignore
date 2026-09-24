@@ -29,3 +29,20 @@ htmlcov/
 # Logs
 *.log
 npm-debug.log*
+
+# Added: common build, cache, secret and editor files
+.eggs/
+env/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+*.sqlite3
+db.sqlite3
+*.pt
+*.pth
+*.ckpt
+checkpoints/
+data/raw/
+data/processed/
+models/
+wandb/
